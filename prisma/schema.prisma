@@ -1,0 +1,183 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkflowTemplateStatus {
+  DRAFT
+  ACTIVE
+  DEPRECATED
+}
+
+enum WorkflowStrategy {
+  MANAGER
+  ROLE
+  PERMISSION
+  COMBINED
+}
+
+enum WorkflowLocationScope {
+  SAME
+  ALL
+}
+
+enum WorkflowInstanceStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  DECLINED
+  CANCELLED
+}
+
+enum WorkflowDecisionStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+model WorkflowTemplate {
+  id               String                 @id @default(uuid()) @db.Uuid
+  resourceType     String
+  locationId       String                 @db.Uuid
+  version          Int
+  status           WorkflowTemplateStatus @default(DRAFT)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  steps            WorkflowStep[]
+  instances        WorkflowInstance[]
+
+  @@index([resourceType, locationId, status])
+  @@unique([resourceType, locationId, version])
+}
+
+model ResourceType {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ApprovalRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OrgLocation {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ApproverActor {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  company      String
+  employeeType String
+  roleId       String   @db.Uuid
+  locationId   String   @db.Uuid
+  managerId    String?  @db.Uuid
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([company, employeeType, roleId, locationId, active, managerId])
+}
+
+model WorkflowStep {
+  id                   String                @id @default(uuid()) @db.Uuid
+  templateId           String                @db.Uuid
+  stepOrder            Int
+  requiredPermissionId String                @db.Uuid
+  strategy             WorkflowStrategy
+  requiredRoles        String[]              @db.Uuid
+  locationScope        WorkflowLocationScope @default(SAME)
+  allowDecline         Boolean               @default(true)
+  allowAdjust          Boolean               @default(false)
+  outputSchema         Json?
+  routingRules         Json?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  template             WorkflowTemplate      @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  stepInstances        WorkflowStepInstance[]
+
+  @@index([requiredPermissionId])
+  @@unique([templateId, stepOrder])
+}
+
+model WorkflowInstance {
+  id                         String                 @id @default(uuid()) @db.Uuid
+  templateId                 String                 @db.Uuid
+  resourceId                 String                 @db.Uuid
+  status                     WorkflowInstanceStatus @default(DRAFT)
+  currentStepOrder           Int?
+  createdById                String                 @db.Uuid
+  supersedesWorkflowInstance String?                @db.Uuid
+  createdAt                  DateTime               @default(now())
+  updatedAt                  DateTime               @updatedAt
+  version                    Int                    @default(1)
+  template                   WorkflowTemplate       @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  stepInstances              WorkflowStepInstance[]
+  auditEvents                WorkflowAuditEvent[]
+
+  @@index([status, currentStepOrder])
+}
+
+model WorkflowAuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  workflowId String   @db.Uuid
+  actorId    String?  @db.Uuid
+  stepOrder  Int?
+  action     String
+  reasonCode String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  workflow   WorkflowInstance @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId, createdAt])
+}
+
+model WorkflowStepInstance {
+  id               String                 @id @default(uuid()) @db.Uuid
+  workflowId       String                 @db.Uuid
+  stepId           String                 @db.Uuid
+  status           WorkflowDecisionStatus @default(PENDING)
+  actedById        String?                @db.Uuid
+  actedAt          DateTime?
+  comment          String?
+  signature        String?
+  outputs          Json?
+  outputSchemaSnapshot Json?
+  evaluatedRuleIds String[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  workflow         WorkflowInstance       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  step             WorkflowStep           @relation(fields: [stepId], references: [id], onDelete: Restrict)
+
+  @@index([workflowId, stepId, status])
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  idempotencyKey String
+  command        String
+  resourceId     String   @db.Uuid
+  status         String
+  responseHash   String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([idempotencyKey, command, resourceId])
+}
